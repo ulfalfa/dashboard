@@ -45,4 +45,13 @@ Only `url` is required (`http(s)` only; `zoom` default 100, `desktop` default tr
 Pause keeps the current page on screen while the next one keeps preloading; a config change or the app going to the background resets it.
 
 ## Portal login
-The settings portal (port 2411) is protected with HTTP Basic auth: user `admin`, password generated on first start. It is shown in the side menu (swipe from the left edge) and can be regenerated there ("Neues Passwort erzeugen"). Basic auth is not encrypted on plain HTTP - use it in a trusted LAN only.
+The settings portal (port 2411) does not use the browser's Basic auth dialog (managed Edge/Chrome on Windows block Basic auth on plain HTTP). A browser gets in one of two ways:
+
+- **Confirm on the board:** "Zugriff anfragen" shows a 4-digit code in the browser and a prompt with the same code, browser, OS and IP on the board. Tap "Erlauben" there. Only one request can be open at a time; it expires after 60 s, and a rejected client has to wait 30 s before asking again.
+- **Password:** for when nobody stands at the board. The password is shown in the side menu (swipe from the left edge) and can be regenerated there ("Neues Passwort erzeugen"). Five wrong attempts block the client for a minute.
+
+The browser then stays logged in via a session cookie until "Abmelden" in the portal, "Alle Freigaben widerrufen" in the side menu, or 30 days without use (every use extends it). Sessions survive app restarts.
+
+Scripts keep using HTTP Basic auth (user `admin`, same password), see the `curl` examples above. PowerShell 7 sends credentials over plain HTTP only with `-AllowUnencryptedAuthentication`.
+
+Everything runs over plain HTTP, so password and session cookie are readable in the network - use the portal in a trusted LAN only.

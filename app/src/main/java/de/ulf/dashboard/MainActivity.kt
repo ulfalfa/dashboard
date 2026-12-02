@@ -38,6 +38,7 @@ class MainActivity : Activity() {
         const val CONFIG_ASSET = "dashboards.json"
         const val UI_ASSET = "index.html"
         const val PASSWORD_FILE = "portal-password.txt"
+        const val SESSIONS_FILE = "portal-sessions.json"
         const val PREFS = "dashboard"
         const val PREF_SERVER_ENABLED = "server_enabled"
         const val EDGE_STRIP_DP = 32
@@ -60,6 +61,9 @@ class MainActivity : Activity() {
     private lateinit var api: ConfigApi
     private lateinit var store: ConfigStore
     private lateinit var passwordStore: PasswordStore
+    private lateinit var sessionStore: SessionStore
+    private lateinit var auth: PortalAuth
+    private lateinit var pairingPrompt: PairingPrompt
     private var server: HttpServer? = null
     private var resumed = false
 
@@ -73,17 +77,23 @@ class MainActivity : Activity() {
             override fun onExport() = pickFile(Intent.ACTION_CREATE_DOCUMENT, REQUEST_EXPORT)
             override fun onImport() = pickFile(Intent.ACTION_OPEN_DOCUMENT, REQUEST_IMPORT)
             override fun onNewPassword() = regeneratePassword()
+            override fun onRevokeSessions() = revokeSessions()
             override fun onEndOverlay() = endOverlay()
         })
+        pairingPrompt = PairingPrompt(this, onApprove = ::approvePairing, onReject = { id -> auth.reject(id) })
         pagesLayout = FrameLayout(this)
         setContentView(FrameLayout(this).apply {
             addView(pagesLayout)
             addView(status)
             addView(edgeStrip(), FrameLayout.LayoutParams(dp(EDGE_STRIP_DP), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START))
             addView(drawer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(pairingPrompt, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         })
 
         passwordStore = PasswordStore(File(filesDir, PASSWORD_FILE))
+        sessionStore = SessionStore(File(filesDir, SESSIONS_FILE), onChange = { count -> runOnUiThread { drawer.showSessions(count) } })
+        auth = PortalAuth(sessionStore, { passwordStore.load() }, { request -> runOnUiThread { pairingPrompt.show(request) } })
+        drawer.showSessions(sessionStore.count())
         store = ConfigStore(File(filesDir, CONFIG_ASSET), readAsset(CONFIG_ASSET))
         val pages = try {
             store.load()
@@ -264,8 +274,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun approvePairing(id: String) {
+        if (!auth.approve(id)) status.text = "Freigabe fehlgeschlagen - Anfrage abgelaufen oder Speicher voll. Im Browser erneut anfragen."
+    }
+
+    private fun revokeSessions() {
+        try {
+            sessionStore.clear()
+            drawer.showMessage("Alle Freigaben widerrufen - Browser müssen neu bestätigt werden")
+        } catch (e: IOException) {
+            drawer.showMessage("Widerruf nicht gespeichert: ${e.message}")
+        }
+    }
+
     private fun startServer() {
-        val httpServer = HttpServer(SETTINGS_PORT, api, { passwordStore.load() }) { Log.w(TAG, it) }
+        val httpServer = HttpServer(SETTINGS_PORT, api, auth) { Log.w(TAG, it) }
         try {
             drawer.showCredentials(passwordStore.load())
             httpServer.start()

@@ -3,7 +3,7 @@ package de.ulf.dashboard
 import org.json.JSONException
 import org.json.JSONObject
 
-data class HttpResponse(val status: Int, val contentType: String, val body: String)
+data class HttpResponse(val status: Int, val contentType: String, val body: String, val headers: Map<String, String> = emptyMap())
 
 /** Remote control of the rotation: [next] and [previous] page, [pause] and [resume] the dwell timer, [reload] the current page. */
 enum class ControlAction(val id: String) {

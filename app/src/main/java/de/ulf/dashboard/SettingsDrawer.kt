@@ -20,6 +20,7 @@ interface DrawerListener {
     fun onExport()
     fun onImport()
     fun onNewPassword()
+    fun onRevokeSessions()
     fun onEndOverlay()
 }
 
@@ -35,6 +36,7 @@ class SettingsDrawer(context: Context, private val listener: DrawerListener) : F
     private val serverSwitch = Switch(context).apply { text = "Webserver" ; textSize = 20f; setTextColor(WHITE) }
     private val serverStatus = TextView(context).apply { textSize = 15f; setTextColor(MUTED) }
     private val credentials = TextView(context).apply { textSize = 15f; setTextColor(WHITE) }
+    private val sessions = TextView(context).apply { textSize = 15f; setTextColor(WHITE) }
     private val message = TextView(context).apply { textSize = 15f; setTextColor(WHITE) }
     private val panel = LinearLayout(context)
     private val overlayInfo = TextView(context).apply { textSize = 15f; setTextColor(WHITE); visibility = View.GONE }
@@ -68,6 +70,8 @@ class SettingsDrawer(context: Context, private val listener: DrawerListener) : F
                 .apply { topMargin = dp(8) })
             addView(credentials, rowParams(16))
             addView(button("Neues Passwort erzeugen") { restartAutoClose(); listener.onNewPassword() }, rowParams(8))
+            addView(sessions, rowParams(16))
+            addView(button("Alle Freigaben widerrufen") { restartAutoClose(); listener.onRevokeSessions() }, rowParams(8))
             addView(button("Konfiguration exportieren") { restartAutoClose(); listener.onExport() }, rowParams(32))
             addView(button("Konfiguration importieren") { restartAutoClose(); listener.onImport() }, rowParams(8))
             addView(message, rowParams(16))
@@ -96,9 +100,18 @@ class SettingsDrawer(context: Context, private val listener: DrawerListener) : F
         endOverlay.visibility = overlayInfo.visibility
     }
 
-    /** Shows the portal login so it can be read off the board when opening the portal from another device. */
+    /** Shows the password for scripts (Basic auth) and for portal logins without confirming on the board. */
     fun showCredentials(password: String) {
-        credentials.text = "Portal-Login\nBenutzer: ${BasicAuth.USER}\nPasswort: $password"
+        credentials.text = "Passwort für API und Login ohne Bestätigung am Board\nBenutzer: ${BasicAuth.USER}\nPasswort: $password"
+    }
+
+    /** Number of browsers allowed into the portal; they stay allowed until logout, revocation or 30 idle days. */
+    fun showSessions(count: Int) {
+        sessions.text = when (count) {
+            0 -> "Keine Browser freigegeben"
+            1 -> "1 Browser freigegeben"
+            else -> "$count Browser freigegeben"
+        }
     }
 
     /** Shows the result of the last export/import action. */

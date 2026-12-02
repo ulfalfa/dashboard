@@ -9,17 +9,29 @@ import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.Executors
 
+/** What the server parsed from one request; [sessionToken] is the portal session cookie, [remoteAddress] the client IP. */
+class HttpRequest(
+    val method: String,
+    val path: String,
+    val body: String,
+    val authorization: String? = null,
+    val sessionToken: String? = null,
+    val userAgent: String? = null,
+    val portalClient: Boolean = false,
+    val remoteAddress: String = "",
+)
+
 /**
- * Minimal blocking HTTP/1.1 server: one request per connection, delegates to [ConfigApi].
- * Every request needs Basic auth with the current [password] (read per request, so changes apply immediately).
+ * Minimal blocking HTTP/1.1 server: one request per connection.
+ * The portal page itself is public (it holds no data and shows the login); login and pairing go to [auth],
+ * everything else needs a session or Basic auth and is delegated to [ConfigApi].
  */
 class HttpServer(
     private val port: Int,
     private val api: ConfigApi,
-    private val password: () -> String,
+    private val auth: PortalAuth,
     private val log: (String) -> Unit,
 ) {
-    private class Request(val method: String, val path: String, val body: String, val authorization: String?)
 
     private class BadRequest(message: String) : Exception(message)
 
@@ -56,12 +68,8 @@ class HttpServer(
             try {
                 it.soTimeout = READ_TIMEOUT_MS
                 val response = try {
-                    val request = readRequest(DataInputStream(it.getInputStream().buffered()))
-                    if (BasicAuth.isAuthorized(request.authorization, password())) {
-                        api.handle(request.method, request.path, request.body)
-                    } else {
-                        HttpResponse(401, "text/plain; charset=utf-8", "Login required (user ${BasicAuth.USER})")
-                    }
+                    val request = readRequest(DataInputStream(it.getInputStream().buffered()), it.inetAddress?.hostAddress.orEmpty())
+                    route(request)
                 } catch (e: BadRequest) {
                     HttpResponse(400, "text/plain; charset=utf-8", e.message.orEmpty())
                 }
@@ -72,25 +80,39 @@ class HttpServer(
         }
     }
 
-    private fun readRequest(input: DataInputStream): Request {
+    private fun route(request: HttpRequest): HttpResponse =
+        auth.handle(request) ?: when {
+            request.path == "/" -> api.handle(request.method, request.path, request.body)
+            auth.isAuthorized(request) -> api.handle(request.method, request.path, request.body)
+            else -> auth.unauthorized(request)
+        }
+
+    private fun readRequest(input: DataInputStream, remoteAddress: String): HttpRequest {
         val requestLine = readLine(input).split(" ")
         if (requestLine.size < 2) throw BadRequest("Malformed request line")
-        var contentLength = 0
-        var authorization: String? = null
+        val headers = mutableMapOf<String, String>()
         while (true) {
             val header = readLine(input)
             if (header.isEmpty()) break
-            if (header.startsWith("content-length:", ignoreCase = true)) {
-                contentLength = header.substringAfter(':').trim().toIntOrNull()
-                    ?: throw BadRequest("Invalid Content-Length")
-            } else if (header.startsWith("authorization:", ignoreCase = true)) {
-                authorization = header.substringAfter(':').trim()
-            }
+            headers[header.substringBefore(':').trim().lowercase()] = header.substringAfter(':', "").trim()
         }
+        val contentLength = headers["content-length"]?.let { it.toIntOrNull() ?: throw BadRequest("Invalid Content-Length") } ?: 0
         if (contentLength !in 0..MAX_BODY_BYTES) throw BadRequest("Body must be 0-$MAX_BODY_BYTES bytes")
         val body = ByteArray(contentLength).also { input.readFully(it) }
-        return Request(requestLine[0], requestLine[1].substringBefore('?'), body.toString(Charsets.UTF_8), authorization)
+        return HttpRequest(
+            method = requestLine[0],
+            path = requestLine[1].substringBefore('?'),
+            body = body.toString(Charsets.UTF_8),
+            authorization = headers["authorization"],
+            sessionToken = cookie(headers["cookie"], PortalAuth.COOKIE),
+            userAgent = headers["user-agent"],
+            portalClient = headers.containsKey(PortalAuth.PORTAL_HEADER.lowercase()),
+            remoteAddress = remoteAddress,
+        )
     }
+
+    private fun cookie(header: String?, name: String): String? =
+        header?.split(';')?.map { it.trim() }?.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')?.takeIf { it.isNotEmpty() }
 
     private fun readLine(input: DataInputStream): String {
         val line = ByteArrayOutputStream()
@@ -110,7 +132,7 @@ class HttpServer(
             "Content-Type: ${response.contentType}\r\n" +
             "Content-Length: ${body.size}\r\n" +
             "Cache-Control: no-store\r\n" +
-            (if (response.status == 401) "WWW-Authenticate: Basic realm=\"Dashboard\"\r\n" else "") +
+            response.headers.entries.joinToString("") { (name, value) -> "$name: $value\r\n" } +
             "Connection: close\r\n\r\n"
         client.getOutputStream().apply {
             write(head.toByteArray(Charsets.ISO_8859_1))
@@ -126,6 +148,8 @@ class HttpServer(
             401 -> "Unauthorized"
             404 -> "Not Found"
             405 -> "Method Not Allowed"
+            429 -> "Too Many Requests"
+            500 -> "Internal Server Error"
             else -> "Error"
         }
 

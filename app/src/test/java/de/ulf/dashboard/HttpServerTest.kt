@@ -18,6 +18,7 @@ class HttpServerTest {
     private val changes = mutableListOf<List<Page>>()
     private var port = 0
     private lateinit var server: HttpServer
+    private lateinit var portalAuth: PortalAuth
 
     @Before
     fun setUp() {
@@ -29,7 +30,8 @@ class HttpServerTest {
             override fun endShow() {}
         }
         val api = ConfigApi(ConfigStore(File(tmp.root, "d.json"), seed), "<html>ui</html>", operations) { changes += it }
-        server = HttpServer(port, api, { PASSWORD }) { }
+        portalAuth = PortalAuth(SessionStore(File(tmp.root, "s.json")), { PASSWORD }, { })
+        server = HttpServer(port, api, portalAuth) { }
         server.start()
     }
 
@@ -48,17 +50,43 @@ class HttpServerTest {
         }
 
     @Test
-    fun requestWithoutCredentialsGets401WithChallenge() {
-        val response = rawWithoutAuth("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+    fun portalPageIsPublicSoItCanShowTheLogin() {
+        assertTrue(rawWithoutAuth("GET / HTTP/1.1\r\nHost: x\r\n\r\n").endsWith("<html>ui</html>"))
+    }
+
+    @Test
+    fun scriptWithoutCredentialsGets401WithChallenge() {
+        val response = rawWithoutAuth("GET /api/pages HTTP/1.1\r\nHost: x\r\n\r\n")
         assertTrue(response.startsWith("HTTP/1.1 401 Unauthorized"))
         assertTrue(response.contains("WWW-Authenticate: Basic realm=\"Dashboard\""))
-        assertTrue(!response.contains("<html>ui</html>"))
+        assertTrue(!response.contains("seed"))
+    }
+
+    @Test
+    fun portalWithoutSessionGets401WithoutChallenge() {
+        val response = rawWithoutAuth("GET /api/pages HTTP/1.1\r\nX-Dashboard-Portal: 1\r\n\r\n")
+        assertTrue(response.startsWith("HTTP/1.1 401"))
+        assertTrue(!response.contains("WWW-Authenticate")) // otherwise the browser pops up its own Basic auth dialog
     }
 
     @Test
     fun wrongPasswordGets401() {
         val wrong = "Authorization: Basic " + java.util.Base64.getEncoder().encodeToString("admin:nope".toByteArray())
-        assertTrue(rawWithoutAuth("GET / HTTP/1.1\r\n$wrong\r\n\r\n").startsWith("HTTP/1.1 401"))
+        assertTrue(rawWithoutAuth("GET /api/pages HTTP/1.1\r\n$wrong\r\n\r\n").startsWith("HTTP/1.1 401"))
+    }
+
+    @Test
+    fun pairingFlowOverHttp() {
+        val started = rawWithoutAuth("POST /api/pair HTTP/1.1\r\nX-Dashboard-Portal: 1\r\nUser-Agent: Firefox/1\r\n\r\n")
+        val id = org.json.JSONObject(started.substringAfter("\r\n\r\n")).getString("id")
+        assertTrue(portalAuth.approve(id))
+        val approved = rawWithoutAuth("GET /api/pair/$id HTTP/1.1\r\nX-Dashboard-Portal: 1\r\n\r\n")
+        val cookie = Regex("Set-Cookie: (dashboard_session=[^;]+);").find(approved)!!.groupValues[1]
+        val pages = rawWithoutAuth("GET /api/pages HTTP/1.1\r\nX-Dashboard-Portal: 1\r\nCookie: other=1; $cookie\r\n\r\n")
+        assertTrue(pages.startsWith("HTTP/1.1 200 OK"))
+        assertTrue(pages.contains("https://seed"))
+        // Without the portal header (e.g. a form posted from a foreign page) the cookie does not count
+        assertTrue(rawWithoutAuth("GET /api/pages HTTP/1.1\r\nCookie: $cookie\r\n\r\n").startsWith("HTTP/1.1 401"))
     }
 
     @Test
