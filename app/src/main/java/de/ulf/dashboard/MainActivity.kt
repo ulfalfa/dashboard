@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +19,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -422,6 +424,11 @@ class MainActivity : Activity() {
             if (request.isForMainFrame) status.text = "Load failed: ${request.url}: ${error.description}"
         }
 
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel() // never show a page whose certificate cannot be verified
+            if (isMainFrame(view, error)) status.text = "Load failed: ${error.url}: ${SslErrors.describe(error.primaryError)}"
+        }
+
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             Log.e(TAG, "overlay renderer gone, crashed=${detail.didCrash()}")
             if (view === overlay) {
@@ -431,6 +438,10 @@ class MainActivity : Activity() {
             return true
         }
     }
+
+    /** SslError has no main-frame flag; a failing sub-resource (ad, tracker) must not fail the whole page. */
+    private fun isMainFrame(view: WebView, error: SslError): Boolean =
+        error.url == view.url || Uri.parse(error.url).host == Uri.parse(view.url ?: "").host
 
     private fun memoryInfo(): MemoryInfo {
         val info = ActivityManager.MemoryInfo()
@@ -472,6 +483,12 @@ class MainActivity : Activity() {
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (request.isForMainFrame) fail("${request.url}: HTTP ${response.statusCode}")
+        }
+
+        // Without this the WebView silently cancels and reports the blank page as loaded
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel() // never show a page whose certificate cannot be verified
+            if (isMainFrame(view, error)) fail("${error.url}: ${SslErrors.describe(error.primaryError)}")
         }
 
         private fun fail(message: String) {
