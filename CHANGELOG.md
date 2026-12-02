@@ -1,4 +1,17 @@
 # Changelog
+## v0.6.0 - 2026-12-02
+
+### Bug fixes
+
+- Report certificate errors instead of showing a blank page
+
+### Features
+
+- Confirm portal access on the board instead of Basic auth
+
+### Maintenance
+
+- Install git-cliff directly so releases work on GitHub Enterprise (#2)
 ## v0.5.0 - 2026-11-11
 
 ### Features
