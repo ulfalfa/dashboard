@@ -12,6 +12,7 @@
 ### Maintenance
 
 - Install git-cliff directly so releases work on GitHub Enterprise (#2)
+- Point gh at the enterprise host when creating the release (#3)
 ## v0.5.0 - 2026-11-11
 
 ### Features
