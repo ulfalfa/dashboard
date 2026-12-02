@@ -33,19 +33,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # git-cliff needs the full history
-      - name: Compute version from commits
-        id: bump
-        if: inputs.version == ''
-        uses: orhun/git-cliff-action@v4
-        with:
-          config: cliff.toml
-          args: --bumped-version
+      # Installed directly instead of orhun/git-cliff-action: on GitHub Enterprise the action sends the
+      # enterprise token to api.github.com, which answers 401
+      - name: Install git-cliff
+        env:
+          CLIFF_VERSION: 2.14.2
+        run: |
+          curl -fsSL "https://github.com/orhun/git-cliff/releases/download/v$CLIFF_VERSION/git-cliff-$CLIFF_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/git-cliff-$CLIFF_VERSION" >> "$GITHUB_PATH"
       - name: Resolve version
         env:
           INPUT_VERSION: ${{ inputs.version }}
-          BUMPED_VERSION: ${{ steps.bump.outputs.content }}
         run: |
-          bumped="$(echo "$BUMPED_VERSION" | tr -d '[:space:]')"
+          bumped=""
+          [ -n "$INPUT_VERSION" ] || bumped="$(git-cliff --config cliff.toml --bumped-version | tr -d '[:space:]')"
           version="${INPUT_VERSION:-${bumped#v}}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Version '$version' must look like 1.2.0"; exit 1; }
           if [ -z "$INPUT_VERSION" ]; then
@@ -75,21 +77,10 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease -PversionName="$VERSION" -PversionCode="$GITHUB_RUN_NUMBER"
-      - name: Generate release notes
-        id: cliff
-        uses: orhun/git-cliff-action@v4
-        with:
-          config: cliff.toml
-          args: --unreleased --tag v${{ env.VERSION }} --strip header
-        env:
-          OUTPUT: RELEASE_NOTES.md
-      - name: Generate full changelog
-        uses: orhun/git-cliff-action@v4
-        with:
-          config: cliff.toml
-          args: --tag v${{ env.VERSION }}
-        env:
-          OUTPUT: CHANGELOG.md
+      - name: Generate release notes and changelog
+        run: |
+          git-cliff --config cliff.toml --unreleased --tag "v$VERSION" --strip header --output RELEASE_NOTES.md
+          git-cliff --config cliff.toml --tag "v$VERSION" --output CHANGELOG.md
       - name: Commit changelog to main
         run: |
           git config user.name "github-actions[bot]"
