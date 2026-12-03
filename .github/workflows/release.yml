@@ -76,7 +76,13 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew --no-daemon testDebugUnitTest assembleRelease -PversionName="$VERSION" -PversionCode="$GITHUB_RUN_NUMBER"
+        # versionCode is derived from the version, not the run number: run numbers restart when the repo moves
+        # (v0.6.0 got 3 after v0.5.0 had 10, and Android refuses such a downgrade). 0.6.1 -> 601, 1.2.3 -> 10203
+        run: |
+          IFS=. read -r major minor patch <<< "$VERSION"
+          [ "$minor" -lt 100 ] && [ "$patch" -lt 100 ] || { echo "::error::Minor and patch must stay below 100 for the versionCode scheme"; exit 1; }
+          code=$((major * 10000 + minor * 100 + patch))
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease -PversionName="$VERSION" -PversionCode="$code"
       - name: Generate release notes and changelog
         run: |
           git-cliff --config cliff.toml --unreleased --tag "v$VERSION" --strip header --output RELEASE_NOTES.md
